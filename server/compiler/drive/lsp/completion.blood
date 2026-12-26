@@ -122,6 +122,13 @@ priv fn LspSuggestions.add(mut s: LspSuggestions, name: str, kind: u32, detail: 
     s.items.push(blood.lsp.CompletionItem { label: name.clone(), kind, detail: detail.clone(), documentation })
 }
 
+/// Keywords come after names, so a declaration with the same spelling keeps its own details.
+priv fn lsp_suggest_keywords(mut s: LspSuggestions, before: str) {
+    for word in lsp_keywords_at(before).split(" ") {
+        if word != "" { s.add(word, LSP_KEYWORD_KIND, "", lsp_keyword_help(word)) }
+    }
+}
+
 priv fn lsp_cursor_tree(be: LspBackend, doc: blood.lsp.OpenDoc, start: u64, end: u64) -> Option<blood.Surface> {
     if be.syntax_recovery.get_view_str(doc.uri) is .Some(source) && source.text.len() == doc.text.len() {
         for gap in source.gaps {
@@ -663,8 +670,12 @@ priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Ve
     let end = off
     while start > 0 && lsp_is_ident_byte(doc.text.byte(start - 1)) { start -= 1 }
     while end < doc.text.len() && lsp_is_ident_byte(doc.text.byte(end)) { end += 1 }
-    let tree = lsp_cursor_tree(be, doc, start, end) ?? return []
     let s = LspSuggestions { prefix: doc.text[start..off].clone() }
+    let tree = lsp_cursor_tree(be, doc, start, end) ?? {
+        // Half a keyword is not a declaration yet.
+        lsp_suggest_keywords(mut s, doc.text[0..start])
+        return s.items
+    }
     let ns = tree.ns.clone()
     for scope in tree.scopes { if scope.span.lo.to_u64() < start { ns = scope.ns.clone() } }
     let names = lsp_visible_bindings(mut be, doc, tree, ns, start)
@@ -754,5 +765,6 @@ priv fn lsp_complete(mut be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> Ve
             _ => ()
         }
     }
+    if !dot { lsp_suggest_keywords(mut s, doc.text[0..start]) }
     s.items
 }

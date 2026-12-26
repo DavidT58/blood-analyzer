@@ -3,15 +3,16 @@ from pathlib import Path
 import json, os, subprocess, time, signal
 
 class Client:
-    def __init__(self, exe, root, legacy=False):
+    def __init__(self, exe, root, legacy=False, command=('lsp',)):
         self.exe = Path(exe).resolve()
         self.root = Path(root).resolve()
         self.legacy = legacy
+        self.command = [] if legacy else list(command)
         self.out = []
         self.id = 0
 
     def __enter__(self):
-        self.p = subprocess.Popen([self.exe] + ([] if self.legacy else ['lsp']),
+        self.p = subprocess.Popen([self.exe] + self.command,
             cwd=self.root,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
         return self
 

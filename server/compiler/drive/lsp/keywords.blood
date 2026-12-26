@@ -1,0 +1,356 @@
+/// Keyword help and keyword completion. Both read tokens only, so they answer before the first
+/// index and while a declaration is unfinished.
+///
+/// The help text and `lsp_keyword_role` are adapted from Natalie Perret's fork of Blood (MIT):
+/// https://github.com/natalie-o-perret/blood/commit/3a717c31ed95400fbc0e40eab1d4b55ed24fec13
+namespace blood.drive;
+
+priv const LSP_KEYWORD_KIND: u32 = 14
+
+priv const LSP_ITEM_WORDS: str = "namespace pub priv fn struct enum const test prop trait impl service layer bundle type linear extern shareable"
+priv const LSP_EXPORT_WORDS: str = "fn struct enum const trait impl service layer bundle type linear extern shareable"
+priv const LSP_VALUE_WORDS: str = "if match loop try fail provide scope all race race_ok with_timeout true false"
+priv const LSP_STATEMENT_WORDS: str = "let for while return break continue assert fork defer errdefer"
+priv const LSP_TYPE_WORDS: str = "view Self buf simd"
+
+priv fn lsp_keyword_help(word: str) -> str {
+    match word {
+        "namespace" => "Names the namespace of the declarations below it, up to the next `namespace` or the end of the file."
+        "pub" => "Exports a declaration or field so other packages can use it."
+        "priv" => "Hides a declaration or field. Other files of the same package and namespace can still use a `priv` item by its bare name."
+        "fn" => "Declares a function. Parameters are read borrows unless marked `mut` or `move`."
+        "struct" => "Declares a type with named fields. A field can have a default value."
+        "enum" => "Declares a type with named variants, which can carry values."
+        "const" => "Declares a value computed at compile time."
+        "test" => "Declares a test for `blood test`. A test infers its `fails`."
+        "prop" => "Declares a property test, which runs with generated inputs."
+        "requires" => "A condition that must hold when the function is called."
+        "ensures" => "A condition that must hold for the result, as in `ensures { r => r > 0 }`."
+        "view" => "A borrowed value that does not own its data, as in `view T`."
+        "mut" => "Lends a value for changes. Write it on the parameter and on the argument. A method's receiver does not need it."
+        "move" => "Gives a value away. The previous owner cannot use it afterwards."
+        "let" => "Binds a local. Locals can be changed, so there is no `let mut`."
+        "if" => "Runs a block when its condition is true. With `else`, it can also give a value."
+        "else" => "The other branch of an `if`, or what runs when a `let` pattern does not match."
+        "match" => "Picks an arm by pattern. The arms must cover every case."
+        "loop" => "Repeats a block until `break`. With state, `continue(..)` passes the next values."
+        "for" => "Walks a range, array, slice, `Vec` or iterator. Use `in mut xs` to edit the elements and `in move xs` to take them."
+        "in" => "Comes between the loop variable and what the loop walks."
+        "while" => "Repeats a block while its condition is true."
+        "continue" => "Starts the next pass of the loop. In a `loop` with state, `continue(..)` gives the next values."
+        "break" => "Leaves the loop. In a `loop`, `break value` gives the loop its value."
+        "return" => "Returns from the function. A bare `return` gives `()`."
+        "self" => "The value being checked in a `where` condition."
+        "Self" => "The type a trait or `impl` is for."
+        "true" | "false" => "A `bool` value."
+        "needs" => "Lists the services a function uses, as in `needs { std.sys.Stdio }`. The caller must have them."
+        "fails" => "Lists the errors a function can raise. Callers pass them on with `?` or handle them with `catch` or `??`."
+        "from" => "Says whose services and errors a function argument brings along, as in `from { f }`."
+        "assert" => "Stops the program when its condition is false. In a test, the test fails."
+        "fail" => "Raises an error that the function lists in `fails`."
+        "try" => "Handles errors with `catch` arms. Without `catch`, it gives a `Result`."
+        "catch" => "Handles the errors of a call or a `try` block, with one arm per error."
+        "provide" => "Supplies services to a block, as in `provide { std.sys.Host } { .. }`."
+        "service" => "Declares operations that a `layer` implements and functions ask for with `needs`."
+        "layer" => "Implements a service. It can keep state in `let` steps."
+        "bundle" => "Names a group of layers to provide together."
+        "default" => "Names the layer a service uses when nothing else provides it."
+        "trait" => "Declares functions that types implement with `impl`."
+        "impl" => "Implements a trait for a type."
+        "type" => "Declares a type with a condition its values must meet, as in `type Percent = u64 where self <= 100`."
+        "where" => "Adds the condition of a `type` or the filter of a `prop`."
+        "is" => "Tests a value against a pattern, as in `x is .Some(v)`."
+        "extern" => "Marks a service implemented outside Blood, such as by a C library."
+        "linear" => "Marks a type whose values must be used up exactly once."
+        "shareable" => "Marks a service that concurrent tasks can use."
+        "defer" => "Runs an action when the block ends, last one first. A trap skips it."
+        "errdefer" => "Runs an action only when the block ends with an error. The action cannot fail."
+        "scope" => "Runs a block that waits for the tasks it starts."
+        "fork" => "Starts a task in the current `scope`."
+        "all" => "Runs branches at the same time and waits for all of them."
+        "race" => "Runs branches at the same time, takes the first result and cancels the rest."
+        "race_ok" => "Runs branches at the same time and takes the first one that succeeds."
+        "with_timeout" => "Cancels a task that runs past its time limit."
+        "buf" => "An owned buffer, as in `buf<T>`."
+        "simd" => "A fixed-width vector of numbers, as in `simd<T, N>`."
+        _ => ""
+    }
+}
+
+/// The text of a word with a fixed meaning, and nothing for a name, a member or a literal.
+priv fn lsp_fixed_word(tokens: Vec<blood.LexToken>, at: u64) -> str {
+    if at > 0 && tokens[at - 1].kind is .Punct { p: .Dot } { return "" }
+    match tokens[at].kind {
+        .Keyword { .. } | .Context { .. } | .ExprHead { .. } | .TypeHead { .. } => blood.tok_kind_text(tokens[at].kind)
+        _ => ""
+    }
+}
+
+priv fn lsp_ends_value(kind: blood.Tok) -> bool {
+    kind is .Word | .Context | .TypeHead | .ExprHead | .Number | .Quoted | .Bytes | .CStr | .Char
+        | .Keyword { k: .True | .False | .SelfValue | .SelfType | .Wild }
+        | .Punct { p: .RParen | .RBracket | .RBrace | .Gt | .Question }
+}
+
+/// Most of these words can also be names. The tokens on both sides tell a keyword from a name.
+priv fn lsp_keyword_role(tokens: Vec<blood.LexToken>, at: u64) -> bool {
+    let prev = if at > 0 { tokens[at - 1].kind } else { blood.Tok.End }
+    let next = if at + 1 < tokens.len() { tokens[at + 1].kind } else { blood.Tok.End }
+    if prev is .Punct { p: .Dot }
+        || prev is .Keyword { k: .Fn | .Struct | .Enum | .Const | .Let | .Namespace }
+        || prev is .Context { k: .Trait | .Service | .Layer | .Bundle | .Type }
+        || next is .Punct { p: .Colon | .Assign } {
+        return false
+    }
+    let word = blood.wordlike(next)
+    let after_value = lsp_ends_value(prev)
+    match tokens[at].kind {
+        .Keyword { k: .View } => word || next is .Punct { p: .LBracket }
+        .Keyword { .. } => true
+        .Context { k: .Needs | .From | .Catch } => next is .Punct { p: .LBrace }
+        .Context { k: .Fails } => word || next is .Punct { p: .LBrace }
+        .Context { k: .Impl } => word || next is .Punct { p: .Lt }
+        .Context { k: .Prop } => next is .Quoted
+        .Context { k: .Pub | .Trait | .Service | .Layer | .Bundle | .Type | .Default | .Linear | .Shareable | .Extern } => word
+        .Context { k: .Is } => after_value && (word || next is .Punct { p: .Dot | .LParen })
+        .Context { k: .In | .Where } => after_value && (word || next is .Punct { p: .LParen | .LBracket })
+        .Context { k: .Defer | .Errdefer } => word || next is .Punct { p: .LBrace | .LParen }
+        .ExprHead { k: .Fail } => word || next is .Punct { p: .Dot | .LParen }
+        .ExprHead { .. } => word || next is .Punct { p: .LBrace | .LParen }
+        .TypeHead { k: .Buf | .Simd } => next is .Punct { p: .Lt }
+        _ => false
+    }
+}
+
+/// Every token up to the first text the lexer refuses, such as an unfinished string.
+priv fn lsp_live_tokens(text: str) -> Vec<blood.LexToken> {
+    let docs: Vec<blood.SurfaceDoc> = []
+    let tokens: Vec<blood.LexToken> = []
+    let _ = try blood.lex_for_parse_docs_into(text, false, mut docs, mut tokens)
+    tokens
+}
+
+/// The token that covers `off`. Spaces, comments and the end of a word have none.
+priv fn lsp_token_over(tokens: Vec<blood.LexToken>, off: u64) -> Option<u64> {
+    let after = lsp_token_at(tokens, off + 1)
+    if after == 0 || off >= tokens[after - 1].span.hi.to_u64() { return .None }
+    .Some(after - 1)
+}
+
+priv fn lsp_token_span(t: blood.LexToken) -> blood.lsp.ByteSpan {
+    blood.lsp.ByteSpan.new(t.span.lo.to_u64(), t.span.hi.to_u64())
+}
+
+priv fn lsp_keyword_hover(doc: blood.lsp.OpenDoc, tokens: Vec<blood.LexToken>, off: u64, enc: blood.lsp.PositionEncoding) -> Option<blood.lsp.Hover> {
+    let at = lsp_token_over(tokens, off) ?? return .None
+    if !lsp_keyword_role(tokens, at) { return .None }
+    let word = blood.tok_kind_text(tokens[at].kind)
+    let help = lsp_keyword_help(word)
+    if help == "" { return .None }
+    blood.lsp.build_hover(word, help, "", .Some(lsp_token_span(tokens[at])), doc.index, doc.text, enc)
+}
+
+/// The declaration a name stands for, with the range of that name alone. The space, keywords and
+/// comments of a declaration are not its name.
+priv fn lsp_symbol_hover(be: LspBackend, doc: blood.lsp.OpenDoc, tokens: Vec<blood.LexToken>, off: u64) -> Option<blood.lsp.Hover> {
+    let (snap, hit) = lsp_lookup_doc(be, doc, off) ?? return .None
+    let old = if snap.text == doc.text { off } else { blood.lsp.map_offset_to_old(snap.text, doc.text, off) }
+    let own = hit.expr_id is .None && be.defs[hit.def_index].selection_span.contains(old)
+    let span = blood.lsp.ByteSpan.new(off, off)
+    if lsp_token_over(tokens, off) is .Some(at) {
+        let kind = tokens[at].kind
+        // A test is named by a string. `view` is the one keyword that can be a name.
+        if !own && !(kind is .Word | .Context | .TypeHead | .ExprHead | .Keyword { k: .View }) { return .None }
+        span = lsp_token_span(tokens[at])
+    } else {
+        // Text the lexer refuses, such as an open quote above, hides the tokens after it.
+        if !tokens.is_empty() && off < tokens[tokens.len() - 1].span.lo.to_u64() { return .None }
+        if (try blood.parse_lex(doc.text)) is .Ok(_) { return .None }
+        span = lsp_word_at(doc.text, off) ?? return .None
+        if !span.contains(off) { return .None }
+        let was = (try blood.parse_lex(snap.text)).ok() ?? return .None
+        let at = lsp_token_over(was, old) ?? return .None
+        if !(was[at].kind is .Word | .Context | .TypeHead | .ExprHead) { return .None }
+    }
+    let target: Option<u64> = if own || hit.expr_id is .Some(_) { lsp_resolve_target(be, hit, true) } else { .None }
+    if target is .None && be.nav_by_uri.get_view_str(doc.uri) is .Some(nav) && lsp_doc_nav_lookup(nav, old) is .Some(found) {
+        // A type path in a signature has no expression of its own.
+        if found.target is .Def { def_index } && def_index < be.defs.len() { target = .Some(def_index) }
+    }
+    let row = target ?? return .None
+    blood.lsp.build_hover(be.defs[row].sig, be.defs[row].doc, be.ownership.get_cloned(row) ?? "", .Some(span), doc.index, doc.text, be.encoding)
+}
+
+/// What a bracket holds, which decides the words that can come next.
+@derive(Copy, std.Eq)
+priv enum LspPlace { Item, Member, Field, Params, Body, Arms, Value, Other }
+
+priv struct LspLevel {
+    priv place: LspPlace
+    /// The word that started the item or control expression being written at this level.
+    priv head: str = ""
+    /// The head that opened this bracket, such as `layer`.
+    priv opener: str = ""
+    /// A clause such as `needs { .. }` does not end the declaration it belongs to.
+    priv clause: bool = false
+    /// The parameter list of a function header is complete.
+    priv header: bool = false
+}
+
+priv fn lsp_brace_level(outer: LspLevel, before: str, constructs: bool) -> LspLevel {
+    let clause = before == "needs" || before == "fails" || before == "from"
+    if clause { return LspLevel { place: .Other, clause: true } }
+    if before == "ensures" { return LspLevel { place: .Body, clause: true } }
+    if outer.place is .Item || outer.place is .Member {
+        let place: LspPlace = match outer.head {
+            "fn" | "test" | "prop" => .Body
+            "struct" | "enum" => .Field
+            "trait" | "impl" | "service" | "layer" => .Member
+            _ => .Other
+        }
+        return LspLevel { place, opener: outer.head.clone() }
+    }
+    if before == "provide" { return LspLevel { place: .Other, clause: true } }
+    if before == "catch" || outer.head == "match" { return LspLevel { place: .Arms } }
+    // `Point { x: 1 }`, but not the body in `if p == Origin { .. }`.
+    if constructs && outer.head == "" { return LspLevel { place: .Other } }
+    LspLevel { place: .Body }
+}
+
+/// The brackets around the cursor, outermost first. Nothing when they do not pair up.
+priv fn lsp_levels(tokens: Vec<blood.LexToken>, count: u64) -> Vec<LspLevel> {
+    let levels: Vec<LspLevel> = [LspLevel { place: .Item }]
+    for i in 0..count {
+        let top = levels.len() - 1
+        let place = levels[top].place
+        let declares = place is .Item || place is .Member
+        if tokens[i].kind is .Punct { p } {
+            match p {
+                .LParen | .LBracket => {
+                    let inner: LspPlace = if declares && levels[top].head == "fn" && !levels[top].header { .Params }
+                        else if declares || place is .Field { .Other }
+                        else { .Value }
+                    levels.push(LspLevel { place: inner, opener: if p is .LBracket { "[" } else { "(" } })
+                }
+                .LBrace => {
+                    let before = if i > 0 { lsp_fixed_word(tokens, i - 1) } else { "" }
+                    let constructs = i > 0 && tokens[i - 1].kind is .Word && blood.pat_bare_name(tokens[i - 1].text)
+                    let next = lsp_brace_level(levels[top], before, constructs)
+                    if !declares && !next.clause { levels[top].head = "" }
+                    levels.push(move next)
+                }
+                .RParen | .RBracket | .RBrace => {
+                    if levels.len() == 1 { return [] }
+                    let closed = levels.pop() ?? return []
+                    let outer = levels.len() - 1
+                    if closed.place is .Params { levels[outer].header = true }
+                    else if p is .RBrace && !closed.clause && (levels[outer].place is .Item || levels[outer].place is .Member) {
+                        levels[outer].head = ""
+                        levels[outer].header = false
+                    }
+                }
+                .Semi => { levels[top].head = ""; levels[top].header = false }
+                _ => ()
+            }
+            continue
+        }
+        let word = lsp_fixed_word(tokens, i)
+        if word == "" { continue }
+        if declares {
+            let starts = tokens[i].newline || i == 0
+            if starts && lsp_has_word(LSP_ITEM_WORDS, word) { levels[top].head = ""; levels[top].header = false }
+            if levels[top].head == "" && lsp_has_word("fn struct enum const test prop trait impl service layer bundle type namespace let", word) {
+                levels[top].head = word
+            }
+        } else if word == "if" || word == "while" || word == "for" || word == "match" || word == "loop" || word == "provide" {
+            levels[top].head = word
+        }
+    }
+    levels
+}
+
+priv fn lsp_has_word(words: str, word: str) -> bool {
+    // Runs for each keyword outside a body, so it does not split the list.
+    let n = word.len()
+    if n == 0 { return false }
+    let at = 0u64
+    while at + n <= words.len() {
+        let end = at + n
+        if (end == words.len() || words.byte(end) == ' ') && words[at..end] == word { return true }
+        while at < words.len() && words.byte(at) != ' ' { at += 1 }
+        at += 1
+    }
+    false
+}
+
+/// Keywords that can be written at the cursor, as space-separated groups. `before` ends where the
+/// word being typed starts.
+priv fn lsp_keywords_at(before: str) -> str {
+    let text = before.clone()
+    text.push("bloodCursor")
+    // Inside a string or comment, the cursor is not a token of its own.
+    let tokens = lsp_live_tokens(text)
+    let at = lsp_token_at(tokens, before.len())
+    if at >= tokens.len() || !(tokens[at].kind is .Word) || tokens[at].span.lo.to_u64() != before.len() { return "" }
+    let levels = lsp_levels(tokens, at)
+    if levels.is_empty() { return "" }
+    let level = levels[levels.len() - 1].clone()
+    let first = at == 0
+    let prev = if first { blood.Tok.End } else { tokens[at - 1].kind }
+    let word = if first { "" } else { lsp_fixed_word(tokens, at - 1) }
+    let fresh = first || tokens[at].newline
+    if prev is .Punct { p: .Dot | .At } { return "" }
+    // A name comes next.
+    if lsp_has_word("namespace fn struct enum const let trait service layer bundle type for", word) && !(word == "for" && level.head == "impl") { return "" }
+    let starts = fresh || prev is .Punct { p: .Semi | .LBrace | .RBrace }
+    let types = prev is .Punct { p: .Colon | .Arrow }
+    match level.place {
+        .Item | .Member => {
+            if types { return LSP_TYPE_WORDS }
+            if prev is .Punct { p: .Assign } { return "$LSP_VALUE_WORDS" }
+            if word == "linear" { return "struct enum" }
+            if word == "extern" { return "service" }
+            if word == "shareable" { return "service extern" }
+            if word == "where" { return "self true false" }
+            if word == "pub" || word == "priv" { return if level.place is .Member { "fn" } else { LSP_EXPORT_WORDS } }
+            let out = ""
+            if level.head == "fn" && level.header { out.push("needs fails requires ensures ") }
+            else if level.head == "impl" { out.push("for ") }
+            else if level.head == "service" { out.push("default ") }
+            else if level.head == "type" || level.head == "prop" { out.push("where ") }
+            if starts && level.place is .Item { out.push(LSP_ITEM_WORDS) }
+            else if starts { out.push(if level.opener == "layer" { "pub priv fn let defer errdefer" } else { "pub priv fn" }) }
+            out
+        }
+        .Field => if types { LSP_TYPE_WORDS } else if starts || prev is .Punct { p: .Comma } { "pub priv" } else { "" }
+        .Params => {
+            if types { "$LSP_TYPE_WORDS mut move" }
+            else if prev is .Punct { p: .LParen | .Comma } { "mut move" }
+            else { "from fails" }
+        }
+        .Other => if prev is .Punct { p: .Colon } && level.opener == "" { LSP_VALUE_WORDS } else { "" }
+        .Arms => {
+            if prev is .Punct { p: .FatArrow } { return "$LSP_VALUE_WORDS return break continue" }
+            if starts || prev is .Punct { p: .Comma } { return "true false" }
+            if lsp_ends_value(prev) { "if is catch" } else { LSP_VALUE_WORDS }
+        }
+        .Body | .Value => {
+            if word == "is" || word == "catch" || word == "mut" || word == "move" { return "" }
+            if word == "else" { return "if match return break continue fail" }
+            if word == "in" { return "mut move" }
+            if types { return LSP_TYPE_WORDS }
+            if level.place is .Body && starts {
+                let out = "$LSP_STATEMENT_WORDS $LSP_VALUE_WORDS"
+                if prev is .Punct { p: .RBrace } { out.push(" else catch") }
+                return out
+            }
+            if lsp_ends_value(prev) {
+                // A newline inside parentheses does not start a statement.
+                return if level.head == "for" { "in" } else if level.opener == "[" { "is catch for in if" } else { "is catch else" }
+            }
+            if prev is .Punct { p: .LParen | .Comma } { return "$LSP_VALUE_WORDS mut move" }
+            if prev is .Punct { p: .FatArrow } { return "$LSP_STATEMENT_WORDS $LSP_VALUE_WORDS" }
+            LSP_VALUE_WORDS
+        }
+    }
+}

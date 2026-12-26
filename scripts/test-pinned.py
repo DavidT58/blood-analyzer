@@ -32,3 +32,10 @@ with tempfile.TemporaryDirectory() as tmp:
             items = items['items']
         assert any(item['label'] == 'greet' for item in items)
         print(f'Blood {version}: pinned project retained completion, references and ownership')
+    # The launcher takes the flag with or without `lsp`. `blood lsp` itself does not yet.
+    if Path(sys.argv[1]).name == 'blood-analyzer':
+        for command in (['--stdio'], ['lsp', '--stdio'], ['--stdio', 'lsp']):
+            with Client(sys.argv[1], root, command=command) as c:
+                c.start(source)
+                assert 'greet' in str(c.query('hover', 1, 8)), command
+        print('Launcher accepts --stdio')

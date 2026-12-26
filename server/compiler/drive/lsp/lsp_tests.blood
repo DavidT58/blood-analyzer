@@ -187,7 +187,7 @@ test "lsp_backend: scratch isolation, diagnostics, Phase.Access, hover/def/symbo
         }
 
         // 6. Restore clean `b.blood`, then introduce a syntax error: emits diagnostic and
-        //    preserves last-good snapshot for Hover via `lookup_mapped` (omitting stale range).
+        //    preserves last-good snapshot for Hover via `lookup_mapped`, with the name's live range.
         let _ = lsp_backend_handle(mut be, .DidChange { doc: lt_doc(uri_b.clone(), 4i64, src_b.clone()) })
         let bad_syn_b = "namespace demo.b;\n\npub fn compute() -> u64 {\n    demo.a.answer() +\n}\n"
         let rep_syn = lsp_backend_handle(mut be, .DidChange { doc: lt_doc(uri_b.clone(), 5i64, bad_syn_b.clone()) })
@@ -197,7 +197,10 @@ test "lsp_backend: scratch isolation, diagnostics, Phase.Access, hover/def/symbo
         }
         let hov_syn = lsp_backend_handle(mut be, .Hover { id: id_rpc.clone(), doc: lt_doc(uri_b.clone(), 5i64, bad_syn_b), byte_offset: call_off, token: 5u64 })
         match hov_syn {
-            .Hover { result: .Some(h), token, .. } => assert token == 5u64 && h.range is .None && h.contents.value.contains("answer")
+            .Hover { result: .Some(h), token, .. } => {
+                assert token == 5u64 && h.contents.value.contains("answer")
+                assert h.range is .Some(range) && range.start.line == 3 && range.start.character == 11 && range.end.character == 17
+            }
             _ => assert false
         }
 
@@ -748,22 +751,22 @@ test "lsp_backend: derive stubs are excluded from physical spans, hover, and sym
             assert seen && !leaked_span
         }
 
-        // Hover on Point's doc comment, header, and name resolves to Point, never MyEq_for_Point.
+        // Hover on Point's name resolves to Point, never MyEq_for_Point. Its comment and keywords do not.
         let doc_off = lt_find_byte(src, "/// A 2D point.")
         let struct_off = lt_find_byte(src, "pub struct Point")
         let point_off = lt_find_byte(src, "Point") + 2u64
-        assert lt_hover_has(mut be, uri, src, doc_off, "Point", "A 2D point.")
-        assert lt_hover_has(mut be, uri, src, struct_off, "Point", "A 2D point.")
+        assert lt_hover_at(mut be, uri, 1, src, doc_off) is .None
+        assert lt_hover_at(mut be, uri, 1, src, struct_off) is .Some(h) && !h.contents.value.contains("Point")
         assert lt_hover_has(mut be, uri, src, point_off, "Point", "A 2D point.")
 
-        // Hover on neighbor and its pub keyword resolves to neighbor, never the long-trait stub.
+        // Hover on neighbor resolves to neighbor, never the long-trait stub.
         let neigh_pub_off = lt_find_byte(src, "pub fn neighbor")
         let neigh_off = lt_find_byte(src, "neighbor") + 3u64
-        assert lt_hover_has(mut be, uri, src, neigh_pub_off, "neighbor", "")
+        assert lt_hover_at(mut be, uri, 1, src, neigh_pub_off) is .Some(h) && !h.contents.value.contains("neighbor")
         assert lt_hover_has(mut be, uri, src, neigh_off, "neighbor", "")
 
         // Detached @derive impl and detached bundle leave the target hoverable.
-        let det_off = lt_find_byte(src, "pub struct Det")
+        let det_off = lt_find_byte(src, "pub struct Det") + 11
         assert lt_hover_has(mut be, uri, src, det_off, "Det", "")
 
         // DocumentSymbols lists real items and omits every derive stub.
@@ -5056,5 +5059,143 @@ test "lsp_backend: initialize resolves external workspace store read-only and re
         let be_env = lsp_backend_new(LspBackendConfig { db: "$root/db", db_from_env: true, identity: id })
         lsp_handle_initialize(mut be_env, .None, .Some(root.clone()), .Utf16)
         assert be_env.cfg.db == ""
+    }
+}
+
+priv fn lt_keywords(text: str) -> Vec<str> {
+    let at = text.find("|") ?? { assert false; return [] }
+    let start = at
+    while start > 0 && lsp_is_ident_byte(text.byte(start - 1)) { start -= 1 }
+    let s = LspSuggestions { prefix: text[start..at].clone() }
+    lsp_suggest_keywords(mut s, text[0..start])
+    [item.label.clone() for item in s.items]
+}
+
+test "lsp keywords: completion offers the words that can come next" {
+    for (text, want) in [
+        ("pu|", "pub"), ("namespace demo\npub f|", "fn"), ("namespace demo\nfn a() {}\nte|", "test"),
+        ("fn a() { ret| }", "return"), ("fn a() { le| }", "let"), ("fn a() {\n    mat|\n}", "match"),
+        ("fn a() {\n    if x { le|", "let"), ("fn a() -> u64 { let x = ma|", "match"),
+        ("fn a() ne|", "needs"), ("fn a() -> u64\n    fai|", "fails"), ("fn a() needs { S } fai| {", "fails"),
+        ("fn a(x: vi|", "view"), ("fn a(mu|", "mut"), ("fn a() { b(mu|", "mut"), ("struct A { pu|", "pub"),
+        ("trait A { f|", "fn"), ("layer A: B { le|", "let"), ("impl A fo|", "for"), ("service A def|", "default"),
+        ("type A = u64 wh|", "where"), ("fn a() { for x i|", "in"), ("fn a() { if x {} el|", "else"),
+        ("fn a() { b() cat|", "catch"), ("fn a() { match x { .A => ret|", "return"), ("fn a() { if x i|", "is"),
+        ("fn a() { let p = Point { x: tru|", "true"), ("fn a() { xs.each { x => ret|", "return"),
+        ("test \"t\" { ass|", "assert"),
+    ] {
+        let found = std.text.join(lt_keywords(text), " ")
+        if found != want { dbg("$text gave $found") }
+        assert found == want
+    }
+}
+
+test "lsp keywords: completion stays out of names, members, strings and comments" {
+    for text in [
+        "// pu|", "/// pu|", "fn a() { \"le|", "fn a() { \"le|\" }", "fn a() { b.ret|", "fn a() { b.\n    ret|",
+        "fn te|", "struct pu|", "fn a() { let ma|", "fn a() { for le|", "@pu|",
+        // Not the place for them.
+        "le|", "fn a() { pu|", "fn a() { b le|", "struct A { le|", "fn a() { let p = Point { le|",
+        // Refused by the compiler, so never suggested.
+        "fn a() { recu|", "regio|", "fn a() { x a|",
+    ] {
+        let found = std.text.join(lt_keywords(text), " ")
+        if found != "" { dbg("$text gave $found") }
+        assert found == ""
+    }
+    // Nothing typed yet is a request for every word that fits.
+    assert lt_keywords("|").contains("namespace") && lt_keywords("fn a() { |").contains("let")
+    for words in [LSP_ITEM_WORDS, LSP_EXPORT_WORDS, LSP_VALUE_WORDS, LSP_STATEMENT_WORDS, LSP_TYPE_WORDS] {
+        for word in words.split(" ") { assert lsp_keyword_help(word) != "" }
+    }
+}
+
+priv fn lt_keyword_help(text: str) -> str {
+    let off = text.find("|") ?? { assert false; return "" }
+    let doc = lt_doc("file:///main.blood", 1, text.replace("|", ""))
+    let hover = lsp_keyword_hover(doc, lsp_live_tokens(doc.text), off, .Utf16) ?? return ""
+    hover.contents.value.clone()
+}
+
+test "lsp keywords: hover explains a keyword and leaves the same word alone as a name" {
+    for (text, word) in [
+        ("|pub fn a() {}", "pub"), ("pub f|n a() {}", "fn"), ("fn a() |needs { S } {}", "needs"),
+        ("fn a() |fails { E } {}", "fails"), ("fn a() { |let n = 1 }", "let"), ("for x |in xs {}", "in"),
+        ("type A = u64 |where self > 0", "where"), ("fn a(s: |view str) {}", "view"), ("|provide { S.Live } {}", "provide"),
+        ("try a() |catch {}", "catch"), ("|defer a()", "defer"), ("|extern service A {}", "extern"),
+        // Unfinished code, and an open quote after the word.
+        ("|pub fn a(", "pub"), ("|pub fn a() { \"open", "pub"),
+    ] { assert lt_keyword_help(text).starts_with("```blood\n$word\n```") }
+    for text in [
+        "// |fn", "/// |fn", "\"|fn\"", "r#\"|fn\"#", "\"open |fn", "r#|fn", "a.|needs", "let |needs = 1", "fn |needs() {}",
+        "fn a(|needs: u64) {}", "|needs + 1", "|where.field", "fn| a() {}", "fn |a() {}", "pub| fn a() {}",
+    ] { assert lt_keyword_help(text) == "" }
+}
+
+test "lsp_backend: hover covers the name alone, before and after an edit" {
+    if std.os.target_os() > 1 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.os.temp_dir(sse_tmp(), "b2-lsp-names")?
+        defer { std.os.remove_all(dir) ?? () }
+        lt_put("$dir/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\n\n/// Says 😀 hello.\npub fn greet(name: str) -> str { name.clone() }\n\npub struct Point { pub width: u64 }\npub fn Point.size(p: Point) -> u64 { p.width }\n\n/// Calls it.\npub fn caller(needs: str) -> str { greet( needs ) }\n\ntest \"greets\" { let _ = greet(\"pub fn\") }\n"
+        lt_put("$dir/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$dir/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: dir.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        let edited = src.replace("namespace demo\n", "namespace demo\n\npub fn half(\n")
+        for (version, text) in [(1i64, src.clone()), (2i64, edited)] {
+            if version == 2 { let _ = lsp_backend_handle(mut be, .DidChange { doc: lt_doc(uri.clone(), 2, text.clone()) }) }
+            let index = blood.lsp.LineIndex.build(text)
+            for (before, name, want) in [
+                ("pub fn ", "greet", "Says 😀 hello."), ("-> str { ", "greet", "Says 😀 hello."), ("pub fn ", "caller", "Calls it."),
+                ("pub struct ", "Point", "struct Point"), ("Point.", "size", "fn Point.size"),
+            ] {
+                let at = lt_find_byte(text, "$before$name") + before.len()
+                let span = blood.lsp.ByteSpan.new(at, at + name.len())
+                for off in [at, at + name.len() - 1] {
+                    let hover = lt_hover_at(mut be, uri, version, text, off) ?? { assert false; return }
+                    assert hover.contents.value.contains(want)
+                    assert hover.range == .Some(span.to_range(index, text, .Utf16))
+                }
+            }
+            for (find, skip) in [("/// Says", 0u64), ("Says 😀", 1), ("fn greet", 2), (") -> str { name", 1), ("greet( needs", 6), ("pub fn\\\"", 1)] {
+                if !text.contains(find) { continue }
+                let other = lt_hover_at(mut be, uri, version, text, lt_find_byte(text, find) + skip)
+                if other is .Some(h) { dbg("$version $find $skip gave ${h.contents.value}") }
+                assert other is .None
+            }
+            let word = lt_find_byte(text, "fn greet")
+            let help = lt_hover_at(mut be, uri, version, text, word) ?? { assert false; return }
+            assert help.contents.value.contains("Declares a function") && !help.contents.value.contains("greet")
+            assert help.range == .Some(blood.lsp.ByteSpan.new(word, word + 2).to_range(index, text, .Utf16))
+            // A parameter called `needs` keeps its own hover.
+            assert lt_hover_at(mut be, uri, version, text, lt_find_byte(text, "caller(needs") + 8) is .Some(h) && h.contents.value.contains("needs: str")
+        }
+    }
+}
+
+test "lsp_backend: completion offers keywords beside names" {
+    if std.os.target_os() > 1 { return }
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.os.temp_dir(sse_tmp(), "b2-lsp-words")?
+        defer { std.os.remove_all(dir) ?? () }
+        lt_put("$dir/package.blood", "Package { name: \"demo\" }\n")?
+        let src = "namespace demo\npub fn retry() {}\n"
+        lt_put("$dir/main.blood", src)?
+        let uri = blood.lsp.path_to_uri("$dir/main.blood")?
+        let be = lsp_backend_new(LspBackendConfig { root: dir.clone(), identity: k2r_identity()? })
+        defer lsp_backend_close(mut be)
+        let _ = lsp_backend_handle(mut be, .DidOpen { doc: lt_doc(uri.clone(), 1, src.clone()) })
+        for (more, labels) in [("pu", "pub"), ("pub fn a() { ret", "retry return"), ("pub fn a() { demo.ret", "retry"), ("// ret", "")] {
+            let text = "$src$more"
+            let doc = lt_doc(uri.clone(), 2, text.clone())
+            let _ = lsp_backend_handle(mut be, .DidChange { doc: doc.clone() })
+            let items = lsp_complete(mut be, doc, text.len())
+            let names: Vec<str> = [i.label.clone() for i in items]
+            assert std.text.join(names, " ") == labels
+            for i in items { assert (i.kind == LSP_KEYWORD_KIND) == (i.label != "retry") }
+        }
     }
 }

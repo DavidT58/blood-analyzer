@@ -27,6 +27,8 @@ CASES = [
     ("panel.tags.", "push", None),
     ("fail .", "TooBig", "TooBig { limit: u64 }"),
     ("if panel.tags.get_cloned(0) is .", "Some", "Some { value: T }"),
+    ("ret", "return", None),
+    ("panel.total()\n}\n\npu", "pub", None),
 ]
 
 

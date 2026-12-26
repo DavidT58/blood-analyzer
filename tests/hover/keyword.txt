@@ -1,0 +1,12 @@
+namespace demo
+
+/// Greets.
+pub $0fn greet() -> str { "hi" }
+===
+```blood
+fn
+```
+
+---
+
+Declares a function. Parameters are read borrows unless marked `mut` or `move`.
