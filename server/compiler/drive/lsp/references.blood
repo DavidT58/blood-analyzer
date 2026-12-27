@@ -158,7 +158,7 @@ priv fn lsp_occurrence_at(be: LspBackend, doc: blood.lsp.OpenDoc, off: u64) -> O
     if !be.current_index { return .None }
     let snap = be.snapshots.entries.get_view_str(doc.uri) ?? return .None
     if snap.version != doc.version || snap.text != doc.text { return .None }
-    let hit = snap.lookup(off) ?? return .None
+    let hit = snap.index.lookup(off) ?? return .None
     for occ in be.defs[hit.def_index].uses {
         if occ.span.touches(off) { return .Some(occ) }
     }

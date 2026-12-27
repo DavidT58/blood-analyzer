@@ -99,7 +99,7 @@ priv fn lsp_lint_diagnostics(
         if result is .Done(_, reached) { wiring = reached }
     }
     let names = Map.new<blood_core.DefId, str>()
-    let (report, _, _, contexts, paths) = lint_k2_stream_report(
+    let (report, _, contexts, paths) = lint_k2_stream_report(
         mut cs, read.sites, entries, decls, plan.mounted, .Some(plan.paths.clone()), .None,
         wiring, plan.cfg, entry_at, read.decl_at, mut names,
     )?

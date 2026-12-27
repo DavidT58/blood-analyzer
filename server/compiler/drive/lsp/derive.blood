@@ -1,0 +1,49 @@
+/// The "Derive Copy" quick fix. Blood kept the advice in 0.0.24 and dropped the code that edits the
+/// header, so a short version of `compiler/rewrite/derive_copy.blood` from 0.0.23 lives here.
+namespace blood.drive;
+
+/// Whether an attribute already derives `Copy`.
+priv fn lsp_derives_copy(tree: blood.Surface, a: blood.SurfaceAttr) -> bool {
+    for arg in a.args {
+        if arg.key != "" { continue }
+        if blood.resolve.segments(tree, arg.value) is .Some(parts) && blood.resolve.derive_copy_marker(std.text.join(parts, ".")) { return true }
+    }
+    false
+}
+
+/// Whether a list ends in a comma, which a comment there must not hide or imitate.
+priv fn lsp_ends_in_comma(text: str) -> bool {
+    let tokens = (try blood.parse_lex_hole(text)).ok() ?? return false
+    for t in tokens { if t.kind is .Punct { p: .Comma } { return true } }
+    false
+}
+
+/// The edit that makes the struct or enum in `text` copyable, with offsets into `text`.
+/// It joins the first `@derive(..)` when there is one, and otherwise goes on a line above the head.
+priv fn lsp_derive_copy(text: str) -> Option<(blood.lsp.ByteSpan, str)> {
+    let tree = (try blood.parse(text)).ok() ?? return .None
+    let it = tree.items.get_view(0) ?? return .None
+    if !(it.kind is .Struct || it.kind is .Enum) || it.ownership is .Linear { return .None }
+    let merge: Option<(u64, str)> = .None
+    for a in it.attrs {
+        if a.path == "interior_mut" { return .None }
+        if a.path != "derive" { continue }
+        let hi = a.span.hi.to_u64()
+        if hi == 0 || hi > text.len() || text.byte(hi - 1) != ')' { continue }
+        if lsp_derives_copy(tree, a) { return .None }
+        if merge is .Some(_) { continue }
+        let after = ", Copy"
+        if a.args.is_empty() {
+            after = "Copy"
+        } else {
+            let last = blood.Ordinal.index(a.args[a.args.len() - 1].value)
+            if last < tree.exprs.len() && lsp_ends_in_comma(text[tree.exprs[last].span.hi.to_u64()..hi - 1]) { after = " Copy" }
+        }
+        merge = .Some((hi - 1, after))
+    }
+    if merge is .Some((at, after)) { return .Some((blood.lsp.ByteSpan.new(at, at), after.clone())) }
+    let head = it.head.to_u64()
+    let line = lsp_line_start(text, head)
+    if !lsp_only_indent(text, line, head) { return .Some((blood.lsp.ByteSpan.new(head, head), "@derive(Copy) ")) }
+    .Some((blood.lsp.ByteSpan.new(line, line), "${text[line..head]}@derive(Copy)\n"))
+}

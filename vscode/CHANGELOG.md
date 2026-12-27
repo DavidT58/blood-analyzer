@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Completion offers the keywords that fit where you are typing, such as `pub` at the top of a file, `return` in a body and `needs` after a parameter list.
-- Hover on a keyword explains it.
+- Hover on a keyword explains it. Hover on `Self` shows the type it stands for.
 - A declaration's hover shows on its name. Its keywords, spaces and comment no longer show it.
 - The `blood-analyzer` command accepts `--stdio`, which some editors add to every server they start.
 

@@ -268,3 +268,21 @@ pub fn lsp_source_info(text: str, offset: u64) -> str {
     let info = lsp_source_find(text, offset) ?? return "{}"
     std.json.encode(info)
 }
+
+/// The offset where the line holding `at` starts.
+priv fn lsp_line_start(text: str, at: u64) -> u64 {
+    let lo = at
+    while lo > 0 && text.byte(lo - 1) != '\n' { lo -= 1 }
+    lo
+}
+
+priv fn lsp_only_indent(text: str, lo: u64, hi: u64) -> bool {
+    for i in lo..hi { if text.byte(i) != ' ' && text.byte(i) != '\t' { return false } }
+    true
+}
+
+/// New text in the line ending the file already uses.
+priv fn lsp_match_eol(text: str, eol: str) -> str {
+    let plain = text.replace("\r\n", "\n")
+    if eol == "\n" { plain } else { plain.replace("\n", eol) }
+}

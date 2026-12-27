@@ -38,12 +38,11 @@ priv fn lsp_quick_fix(
         let hit = lsp_occurrence_at(be, doc, span.lo) ?? return .None
         let d = be.defs[hit.symbol.row]
         if !hit.declaration || !d.has_span || d.span.hi > doc.text.len() { return .None }
-        let base = qv2_line_start(doc.text, d.span.lo)
-        if !lint_only_indent(doc.text, base, d.span.lo) { return .None }
-        let item = doc.text[base..d.span.hi].clone()
-        let .Changed { edit } = blood.rewrite.derive_copy_in_text(item) else { return .None }
-        let target = blood.lsp.ByteSpan.new(base + edit.lo, base + edit.hi)
-        return .Some(lsp_one_fix(doc, diag, "Derive Copy", target, lint_fix_eol(edit.after, ws_line_ending(doc.text)), be.encoding))
+        let base = lsp_line_start(doc.text, d.span.lo)
+        if !lsp_only_indent(doc.text, base, d.span.lo) { return .None }
+        let (span, after) = lsp_derive_copy(doc.text[base..d.span.hi]) ?? return .None
+        let target = blood.lsp.ByteSpan.new(base + span.lo, base + span.hi)
+        return .Some(lsp_one_fix(doc, diag, "Derive Copy", target, lsp_match_eol(after, ws_line_ending(doc.text)), be.encoding))
     }
     if code == "redundant_self_copy" || (code == "needless_clone" && diag.severity == .Some(blood.lsp.DIAG_WARNING)) {
         for suffix in [".clone()", ".copy()"] {

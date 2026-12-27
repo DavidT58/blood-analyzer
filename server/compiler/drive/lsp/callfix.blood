@@ -69,7 +69,7 @@ priv fn lsp_field_edit(text: str, literal: blood.lsp.ByteSpan, message: str) -> 
     let added = if close == open + 1 { if text.byte(at) == '}' { " $field " } else { " $field" } }
         else if ts[open + 1].newline {
             let start = literal.lo + ts[open + 1].span.lo.to_u64()
-            let base = qv2_line_start(text, start)
+            let base = lsp_line_start(text, start)
             "\n${text[base..start]}$field"
         } else if last.text == "," { " $field" } else { ", $field" }
     .Some(("Add $name", blood.lsp.ByteSpan.new(at, at), added))
@@ -110,5 +110,5 @@ priv fn lsp_call_fixes(doc: blood.lsp.OpenDoc, diag: blood.lsp.Diagnostic, enc: 
     if code == "missing_struct_field" && lsp_field_edit(doc.text, span, diag.message) is .Some(edit) { edits.push(edit) }
     if code == "use_after_move" && lsp_moved_edit(doc.text, span.lo, diag.message) is .Some(edit) { edits.push(edit) }
     if lsp_param_edit(doc.text, span, code, diag.message) is .Some(edit) { edits.push((edit.0, blood.lsp.ByteSpan.new(edit.1, edit.1), edit.2)) }
-    [lsp_one_fix(doc, diag, e.0, e.1, lint_fix_eol(e.2, ws_line_ending(doc.text)), enc) for e in edits]
+    [lsp_one_fix(doc, diag, e.0, e.1, lsp_match_eol(e.2, ws_line_ending(doc.text)), enc) for e in edits]
 }

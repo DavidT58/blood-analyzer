@@ -159,8 +159,8 @@ priv fn lsp_symbol_hover(be: LspBackend, doc: blood.lsp.OpenDoc, tokens: Vec<blo
     let span = blood.lsp.ByteSpan.new(off, off)
     if lsp_token_over(tokens, off) is .Some(at) {
         let kind = tokens[at].kind
-        // A test is named by a string. `view` is the one keyword that can be a name.
-        if !own && !(kind is .Word | .Context | .TypeHead | .ExprHead | .Keyword { k: .View }) { return .None }
+        // A test is named by a string. `view` can be a name, and `Self` stands for one.
+        if !own && !(kind is .Word | .Context | .TypeHead | .ExprHead | .Keyword { k: .View | .SelfType }) { return .None }
         span = lsp_token_span(tokens[at])
     } else {
         // Text the lexer refuses, such as an open quote above, hides the tokens after it.
@@ -173,8 +173,9 @@ priv fn lsp_symbol_hover(be: LspBackend, doc: blood.lsp.OpenDoc, tokens: Vec<blo
         if !(was[at].kind is .Word | .Context | .TypeHead | .ExprHead) { return .None }
     }
     let target: Option<u64> = if own || hit.expr_id is .Some(_) { lsp_resolve_target(be, hit, true) } else { .None }
-    if target is .None && be.nav_by_uri.get_view_str(doc.uri) is .Some(nav) && lsp_doc_nav_lookup(nav, old) is .Some(found) {
-        // A type path in a signature has no expression of its own.
+    // A type path in a signature has no expression of its own. One inside an expression, such as a
+    // generic argument, is the tighter of the two.
+    if !own && lsp_lookup_nav(be, doc.uri, old) is .Some(found) && (target is .None || found.span.len() < hit.span.len()) {
         if found.target is .Def { def_index } && def_index < be.defs.len() { target = .Some(def_index) }
     }
     let row = target ?? return .None

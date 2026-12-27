@@ -170,5 +170,5 @@ priv fn lsp_arms_fix(defs: Vec<LspDefInfo>, doc: blood.lsp.OpenDoc, diag: blood.
     for other in found { if other != found[0] { return .None } }
     let (at, added) = lsp_missing_arms(doc.text, ts, arms, found[0])
     let title = if missing.len() == 1 { "Add the missing arm" } else { "Add ${missing.len()} missing arms" }
-    .Some(lsp_one_fix(doc, diag, title, blood.lsp.ByteSpan.new(at, at), lint_fix_eol(added, ws_line_ending(doc.text)), enc))
+    .Some(lsp_one_fix(doc, diag, title, blood.lsp.ByteSpan.new(at, at), lsp_match_eol(added, ws_line_ending(doc.text)), enc))
 }
