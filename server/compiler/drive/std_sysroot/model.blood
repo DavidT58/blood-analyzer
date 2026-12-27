@@ -23,11 +23,11 @@ struct QueryStd {
     /// Set by a process that mounts one library many times. It must drop this value when the
     /// library's stamp changes, because later mounts copy the first verified one.
     keep: bool = false
-    priv kept: Option<StdKept> = .None
+    kept: Option<StdKept> = .None
 }
 
 /// A verified mount from `dir`, held without emit sources.
-priv struct StdKept { dir: str, overlay: StdOverlay, names: StdNames }
+struct StdKept { dir: str, overlay: StdOverlay, names: StdNames }
 
 priv const STD_ROWS_DOMAIN: str = "b2.drive.std-file.v8"
 
