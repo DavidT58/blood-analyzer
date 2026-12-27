@@ -7,6 +7,8 @@
 - A declaration's hover shows on its name. Its keywords, spaces and comment no longer show it.
 - The `blood-analyzer` command accepts `--stdio`, which some editors add to every server they start.
 
+The keyword help and narrower hovers are adapted from [Natalie Perret's](https://github.com/natalie-o-perret) work: [keyword help](https://github.com/natalie-o-perret/blood/commit/10bc01fb88ce45a8328b314e95143b247d945d65) and [hover ranges](https://github.com/natalie-o-perret/blood/commit/3a717c31ed95400fbc0e40eab1d4b55ed24fec13).
+
 ## 0.3.1
 
 Updated the native server and standard library to Blood 0.0.23.
