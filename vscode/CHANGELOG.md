@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Updated the native server and standard library to Blood 0.0.25.
 
 - Completion offers the keywords that fit where you are typing, such as `pub` at the top of a file, `return` in a body and `needs` after a parameter list.
 - Hover on a keyword explains it. Hover on `Self` shows the type it stands for.
