@@ -2,11 +2,12 @@
 namespace blood.drive;
 
 priv fn lsp_call_item(be: LspBackend, row: u64, mut cache: Map<str, (str, blood.lsp.LineIndex)>) -> Option<blood.lsp.CallItem> needs { std.sys.Fs } {
+    let live_maps: Map<str, blood.lsp.LiveSpanMap> = Map.new()
     let d = be.defs[row]
-    let at = lsp_def_location(be, d, mut cache) ?? return .None
+    let at = lsp_def_location(be, d, mut cache, mut live_maps) ?? return .None
     let whole = d.clone()
     whole.selection_span = d.span
-    let range = (lsp_def_location(be, whole, mut cache) ?? return .None).range
+    let range = (lsp_def_location(be, whole, mut cache, mut live_maps) ?? return .None).range
     .Some(blood.lsp.CallItem {
         name: defs_last_segment(d.display).clone(), kind: blood.lsp.def_tag_to_symbol_kind(d.tag), detail: lsp_namespace_of(d.display),
         uri: at.uri, range, selection_range: at.range,
@@ -25,8 +26,9 @@ priv fn lsp_call_row(be: LspBackend, uri: str, start: blood.lsp.Position, mut ca
     if !be.current_index { return .None }
     let rel = lsp_rel_path(be.cfg.root, uri) ?? return .None
     let rows = be.defs_by_path.get_cloned_str(rel) ?? return .None
+    let live_maps: Map<str, blood.lsp.LiveSpanMap> = Map.new()
     for row in rows {
-        if lsp_def_location(be, be.defs[row], mut cache) is .Some(at) && at.range.start == start { return .Some(row) }
+        if lsp_def_location(be, be.defs[row], mut cache, mut live_maps) is .Some(at) && at.range.start == start { return .Some(row) }
     }
     .None
 }

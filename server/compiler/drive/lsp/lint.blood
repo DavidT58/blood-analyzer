@@ -94,7 +94,7 @@ priv fn lsp_lint_diagnostics(
         let nodes = lint_k2_nodes(mut cs, read.sites, entries, decls, read.decl_at, plan.mounted, .ReachOnly)?
         let result = lint_k2_graph_and_wiring(
             mut cs, read.sites, entries, mut nodes, program, [], [], [],
-            .None, .Some(plan.paths.clone()), true, .Wiring, .None, plan.mounted,
+            .None, .Some(plan.paths.clone()), true, .Wiring, .None, plan.mounted, read.request.durable.view_of(),
         )?
         if result is .Done(_, reached) { wiring = reached }
     }

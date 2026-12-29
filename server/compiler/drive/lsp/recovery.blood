@@ -70,6 +70,19 @@ priv fn lsp_recover_import(
             refused.push_entry<str, blood.TextSpan>(path, site)
         }
     }
+    if !parse_paths.is_empty() {
+        // Exact diagnostics include the original errors in callers too.
+        if be.cfg.errors is .All { return false }
+        // A broken dependency can make an unchanged caller lose every
+        // binding. Keep its index and map definitions onto the live text.
+        for f in faults {
+            if !qv2_is_unbound_only(f) { continue }
+            let uri = uris.get_view_str(cli_path_key(f.path)) ?? continue
+            let doc = be.open_docs.get_view_str(uri) ?? continue
+            let snap = be.snapshots.entries.get_view_str(uri) ?? continue
+            if snap.version == doc.version && snap.text == doc.text { return false }
+        }
+    }
     for op in delta.ops {
         let .Upsert { unit } = op else { continue }
         let path = cli_path_key(unit.path)
@@ -77,6 +90,9 @@ priv fn lsp_recover_import(
             if !parse_paths.contains_str(path) || be.recovery.texts.contains_str(path) { continue }
             let source = blood.recover_source(unit.text, [])
             if source.diags.is_empty() || source.text == unit.text { continue }
+            // An invalid header can leave a file with no declarations.
+            // Rebinding this empty file only manufactures errors in callers.
+            if !source.omitted.is_empty() && (try blood.parse(source.text)) is .Ok(tree) && tree.items.is_empty() { continue }
             lsp_use_syntax(mut be.recovery, path, source)
             if uris.get_cloned_str(path) is .Some(uri) {
                 be.syntax_recovery.insert(uri, move source)

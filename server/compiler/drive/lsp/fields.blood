@@ -55,12 +55,12 @@ priv fn lsp_written_field(tree: blood.Surface, f: blood.SurfaceField, src: str, 
     let ty = tree.types[f.ty.index()].span
     let raw: [u8] = src
     // The name is the last identifier before the field's type.
-    let lo = lsp_find_last_ident(raw, f.name, f.span.lo.to_u64(), ty.lo.to_u64()) ?? return .None
+    let name_span = lsp_find_last_ident(raw, f.name, f.span.lo.to_u64(), ty.lo.to_u64()) ?? return .None
     let written = src[ty.lo.to_u64()..ty.hi.to_u64()]
     let vis = if f.private || within != "" { "" } else { "pub " }
     .Some(LspField {
         owner: 0, sig: "$vis${f.name}: $written", head: lsp_type_name(tree, f.ty), doc: "",
-        name_span: blood.lsp.ByteSpan.new(lo, lo + f.name.len()), within: within.clone(),
+        name_span, within: within.clone(),
     })
 }
 
@@ -74,10 +74,10 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
             // Attributes and visibility can precede the name; a payload follows it.
             let hi = v.span.hi.to_u64()
             let stop = if v.fields.is_empty() { hi } else { v.fields[0].span.lo.to_u64() }
-            let lo = lsp_find_last_ident(raw, v.name, v.span.lo.to_u64(), stop) ?? continue
+            let name_span = lsp_find_last_ident(raw, v.name, v.span.lo.to_u64(), stop) ?? continue
             out.push((v.name.clone(), LspField {
-                owner: 0, sig: src[lo..hi].trim(), head: "", doc: "", variant: true,
-                name_span: blood.lsp.ByteSpan.new(lo, lo + v.name.len()),
+                owner: 0, sig: src[name_span.lo..hi].trim(), head: "", doc: "", variant: true,
+                name_span,
             }))
             for f in v.fields {
                 if lsp_written_field(tree, f, src, v.name) is .Some(member) { out.push(("${v.name}.${f.name}", member)) }
@@ -95,7 +95,7 @@ priv fn lsp_item_members(tree: blood.Surface, item: blood.SurfaceItem, src: str)
             }
             // Only a file's own items record where their keyword starts.
             let name_lo = m.name_span.lo.to_u64()
-            let head = lsp_find_last_ident(raw, "fn", m.span.lo.to_u64(), name_lo) ?? name_lo
+            let head = if lsp_find_last_ident(raw, "fn", m.span.lo.to_u64(), name_lo) is .Some(kw) { kw.lo } else { name_lo }
             out.push((m.name.clone(), LspField {
                 owner: 0, sig: src[head..hi].trim(), head: "", doc: lsp_docs_above(src, head), method: true,
                 name_span: blood.lsp.ByteSpan.new(m.name_span.lo.to_u64(), m.name_span.hi.to_u64()),

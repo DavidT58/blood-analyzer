@@ -227,7 +227,7 @@ priv fn lsp_source_resolve(
             }
         }
     } else if scope.spans.get_cloned_str(word) is .Some(span) {
-        let at = lsp_find_last_ident(std.bytes.of_str(text), std.bytes.of_str(word), span.lo.to_u64(), span.hi.to_u64()) ?? return .None
+        let at = lsp_find_last_ident(text, word, span.lo.to_u64(), span.hi.to_u64()) ?? return .None
         let ty = scope.names.get_cloned_str(word) ?? ""
         if scope.written.get_cloned_str(word) is .Some(id) {
             let written = tree.types[id.index()].span
@@ -235,8 +235,8 @@ priv fn lsp_source_resolve(
         }
         return .Some(LspSourceInfo {
             start, end, signature: if ty == "" { word.clone() } else { "$word: $ty" },
-            note: "Line ${doc.index.offset_to_position(text, at, .Utf8).line.to_u64() + 1}",
-            def_start: at, def_end: at + word.len(),
+            note: "Line ${doc.index.offset_to_position(text, at.lo, .Utf8).line.to_u64() + 1}",
+            def_start: at.lo, def_end: at.hi,
         })
     }
     let at = lsp_source_item(whole, ns, text[lo..end]) ?? {
