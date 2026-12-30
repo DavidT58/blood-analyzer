@@ -688,9 +688,11 @@ priv fn lsp_handle_initialize(mut be: LspBackend, root_uri: Option<str>, root_pa
 }
 
 /// Executes one `blood.lsp.LspAction` against `be` and returns its matching `LspReply`.
+/// With `check: false`, a document action records its document and leaves the check to a later one.
 priv fn lsp_backend_handle(
     mut be: LspBackend,
     move action: blood.lsp.LspAction,
+    check: bool = true,
 ) -> blood.lsp.LspReply needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
     match move action {
         .Initialize { root_uri, root_path, encoding } => {
@@ -700,14 +702,14 @@ priv fn lsp_backend_handle(
         .DidOpen { doc } => {
             let _ = be.syntax_recovery.remove(doc.uri)
             be.open_docs.insert(doc.uri.clone(), doc)
-            lsp_refresh(mut be)
+            if check { lsp_refresh(mut be) } else { .None }
         }
         .DidChange { doc } => {
             let _ = be.syntax_recovery.remove(doc.uri)
             be.open_docs.insert(doc.uri.clone(), doc)
-            lsp_refresh(mut be)
+            if check { lsp_refresh(mut be) } else { .None }
         }
-        .DidSave { .. } => lsp_refresh(mut be)
+        .DidSave { .. } => if check { lsp_refresh(mut be) } else { .None }
         .DidClose { uri } => {
             let _ = be.syntax_recovery.remove(uri)
             let _ = be.open_docs.remove(uri)
@@ -718,7 +720,9 @@ priv fn lsp_backend_handle(
                     let _ = be.uri_by_rel.remove(rel)
                 }
             }
-            if be.open_docs.len() > 0u64 {
+            if !check {
+                .None
+            } else if be.open_docs.len() > 0u64 {
                 lsp_refresh(mut be)
             } else {
                 lsp_clear_index(mut be)
@@ -867,6 +871,16 @@ priv fn lsp_backend_handle(
     }
 }
 
+/// Whether the client sends more input within 50 ms.
+priv fn lsp_input_waiting() -> bool needs { std.os.Libc } {
+    let input: std.os.PollBatch = std.os.poll_batch(0i32, std.os.POLLIN)
+    try {
+        std.os.Libc.poll(mut input, std.ffi.CNfds.from_u64(1u64), 50i32)? > 0i32
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
 /// Runs `blood lsp` over stdio until `exit` or EOF (entry point for `CommandVerb.Lsp`, dispatched from `compiler/drive/cli.blood`).
 priv fn lsp_run_stdio(move cfg: LspBackendConfig) -> u8 {
     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
@@ -874,7 +888,7 @@ priv fn lsp_run_stdio(move cfg: LspBackendConfig) -> u8 {
         let be = lsp_backend_new(move cfg)
         defer lsp_backend_close(mut be)
         try {
-            blood.lsp.run_stdio(mut srv, |move action| lsp_backend_handle(mut be, move action))?
+            blood.lsp.run_stdio(mut srv, || lsp_input_waiting(), |move action, check| lsp_backend_handle(mut be, move action, check))?
         } catch {
             blood.lsp.FrameError { kind, message } => {
                 std.sys.Stdio.eprintln("blood lsp: frame error ($kind): $message")
