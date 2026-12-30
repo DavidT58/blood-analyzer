@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+Updated the native server and standard library to Blood 0.0.26.
+
 ## 0.4.0
 
 Updated the native server and standard library to Blood 0.0.25.
